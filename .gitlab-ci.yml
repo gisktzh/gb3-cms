@@ -6,11 +6,13 @@ variables:
   DOCKER_HOST: tcp://docker:2375
   DOCKER_TLS_CERTDIR: ""
   CA_CERTIFICATE: "$ZS_CERTIFICATE"
+  WORK_DIR: gb3-cms
 
-build:
+.build:
   image: docker:29.10.2
   stage: build
   tags: [docker]
+  services:
   services:
     - name: docker:29.10.2-dind
       command:
@@ -19,28 +21,65 @@ build:
         - echo "$CA_CERTIFICATE" > /usr/local/share/ca-certificates/proxyzs.crt && update-ca-certificates && dockerd-entrypoint.sh || exit
   before_script:
     - docker info
-    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - . scripts/pipeline/prepare_image_tag.sh
   script:
     - docker compose -f docker-compose.ktzh.yml build --pull
     - docker compose -f docker-compose.ktzh.yml push
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: manual
+    - when: never
 
-deploy:
+build:staging:
+  extends: .build
+  variables:
+    TARGET_ENV: staging
+
+build:uat:
+  extends: .build
+  variables:
+    TARGET_ENV: uat
+
+build:production:
+  extends: .build
+  variables:
+    TARGET_ENV: production
+
+.deploy:
   image: ubuntu:26.04
   stage: deploy
   tags: [docker]
-  variables:
-    SSH_TARGET_HOST: $SSH_HOST_STAGING_FRONTEND
-    SSH_KEY: $SSH_KEY_STAGING_FRONTEND
   before_script:
     - apt-get -yq update
-    - apt-get -yqq install openssh-client
-    - install -m 600 -D /dev/null ~/.ssh/id_rsa
-    - echo "$SSH_KEY" | base64 -d > ~/.ssh/id_rsa
-    - ssh-keyscan -H $SSH_TARGET_HOST > ~/.ssh/known_hosts
-    - ssh $SSH_USER@$SSH_TARGET_HOST "docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY"
+    - . scripts/pipeline/prepare_ssh_key_for_target_env.sh
+    - . scripts/pipeline/prepare_image_tag.sh
   script:
-    - scp docker-compose.ktzh.yml $SSH_USER@$SSH_TARGET_HOST:~/gb3-cms/
-    - ssh $SSH_USER@$SSH_TARGET_HOST "cd gb3-cms && docker compose -f docker-compose.ktzh.yml up -d --pull always && exit"
+    - . scripts/pipeline/deploy_to_target_env.sh
   after_script:
     - rm -rf ~/.ssh
-  when: manual
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: on_success
+    - when: never
+
+deploy:staging:
+  extends: .deploy
+  variables:
+    TARGET_ENV: staging
+  needs:
+    - build:staging
+
+deploy:uat:
+  extends: .deploy
+  variables:
+    TARGET_ENV: uat
+  needs:
+    - build:uat
+
+deploy:production:
+  extends: .deploy
+  variables:
+    TARGET_ENV: production
+  needs:
+    - build:production
