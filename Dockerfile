@@ -53,7 +53,7 @@ RUN chown www-data:www-data /var/www
 USER www-data
 
 # Define Grav specific version of Grav or use latest stable
-ARG GRAV_VERSION=1.7.53.11
+ARG GRAV_VERSION=1.7.53.12
 
 # Install grav
 WORKDIR /var/www
